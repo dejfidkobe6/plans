@@ -8566,13 +8566,19 @@ function drawGrid() {
 // ============================================================
 // UNDO / REDO
 // ============================================================
+// Objekty, které se opravdu ukládají. Pomocné tvary (pozadí, body rozkreslovaného
+// polygonu, štítky) do uloženého stavu nepatří. Jeden předpis pro všechna místa,
+// která stav skládají – tři samostatné kopie se už jednou rozešly.
+const _isPersistedObj = o =>
+  o.name !== '__background__' && !o.isBackground && !o.isPolyHelper && !o.annotLabelFor;
+
 // Vlastní vlastnosti anotací, které Fabric sám neserializuje. Co tu chybí,
 // se při uložení ztratí – server si drží jen to, co dostane v objektu.
 const _JSON_FIELDS = ['annotId','profese','popisek','priorita','prirazeno','status','annotType','annotLabelFor','createdAt','updatedAt','deadline','dateFrom','isBackground','isPolyHelper','linkToLevel','annotSymbol','annotSymGen','completedAt'];
 
 function _canvasJSON() {
   const json = fabricCanvas.toJSON(_JSON_FIELDS);
-  json.objects = (json.objects || []).filter(o => !o.isPolyHelper && !o.isBackground && !o.annotLabelFor);
+  json.objects = (json.objects || []).filter(_isPersistedObj);
   return json;
 }
 
@@ -12584,9 +12590,7 @@ function _buildStateObj() {
       // contain the fabric.Image background (huge base64 src).
       const fj = l.fabricJSON ? {
         ...l.fabricJSON,
-        objects: (l.fabricJSON.objects || []).filter(
-          o => o.name !== '__background__' && !o.isBackground && !o.annotLabelFor
-        )
+        objects: (l.fabricJSON.objects || []).filter(_isPersistedObj)
       } : null;
       return {
         id: l.id, name: l.name, type: l.type,
@@ -15756,7 +15760,6 @@ function _beaconSave() {
     const blob = new Blob([formBody], { type: 'application/x-www-form-urlencoded' });
     navigator.sendBeacon('api/canvas.php?project_id=' + currentProject.id, blob);
   } catch(e) { console.error('[beacon] save error:', e); }
-  _beaconSaveKD();
 }
 
 // Kontrolní den se ukládá vlastním endpointem s vteřinovou prodlevou. Když
@@ -15765,23 +15768,39 @@ function _beaconSave() {
 function _beaconSaveKD() {
   if (!currentProject || !canEdit()) return;
   if (!_kdDirty && !_kdSavePending) return;          // není co dosílat
-  if (!Array.isArray(kdRecords) || !kdRecords.length) return;
+  // Prázdné pole je platný stav: uživatel mohl smazat poslední záznam a ten se
+  // musí doslat taky, jinak se po obnovení vrátí.
+  if (!Array.isArray(kdRecords)) return;
   try {
     const formBody = 'data=' + encodeURIComponent(JSON.stringify({ records: kdRecords }));
     const blob = new Blob([formBody], { type: 'application/x-www-form-urlencoded' });
-    navigator.sendBeacon('api/kd.php?project_id=' + currentProject.id, blob);
+    // sendBeacon velký požadavek odmítne – prohlížeče mají na všechny čekající
+    // beacony dohromady rozpočet kolem 64 kB. Vrací false; bez kontroly by se
+    // zápis tiše ztratil, tedy přesně to, čemu má beacon zabránit.
+    if (!navigator.sendBeacon('api/kd.php?project_id=' + currentProject.id, blob)) {
+      console.warn('[beacon] kontrolní den prohlížeč nepřijal (' + formBody.length +
+                   ' B) – data zůstávají v localStorage');
+    }
   } catch(e) { console.error('[beacon] kd save error:', e); }
 }
 
 // Okamžité odeslání všeho rozepsaného – bez čekání na prodlevu.
 function kdFlushNow() {
-  if (!currentProject) return;
-  _kdDirectSave(0);
-  clearTimeout(_srvTimer);
-  _serverSaveNow();
+  // Lišta s tlačítkem se ukazuje u každého textového pole, tedy i u vyhledávání
+  // nebo přihlášení. Bez kontroly oprávnění by divák poslal POST, dostal 403
+  // a uviděl červený pruh, že se kontrolní den neuložil.
+  if (!currentProject || !canEdit()) return;
+  if (_kdDirty || _kdSavePending) _kdDirectSave(0);
+  if (_hasPendingSave) { clearTimeout(_srvTimer); _serverSaveNow(); }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _beaconSave(); });
-window.addEventListener('pagehide', _beaconSave);
+// Kontrolní den jde první: je menší, takže se vejde do rozpočtu beaconů i tehdy,
+// když ho plátno vyčerpá, a navíc se na rozdíl od plátna neblokuje načítáním projektu.
+function _beaconFlushAll() {
+  _beaconSaveKD();
+  _beaconSave();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _beaconFlushAll(); });
+window.addEventListener('pagehide', _beaconFlushAll);
 
 // ============================================================
 // SERVICE WORKER
