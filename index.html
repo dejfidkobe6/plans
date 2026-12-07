@@ -13889,7 +13889,33 @@ function _normStr(s) {
   return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
+// Úkol, který uživatel právě upravil. Filtr ho nesmí schovat pod rukama –
+// jinak to vypadá, že se změna neuložila. Výjimka platí jen do chvíle, než
+// uživatel sáhne na filtr; proto se k ní pamatuje i jeho podoba.
+let _kdKeepVisible = null;   // { id, filtr }
+function _kdFilterSig() { return JSON.stringify(_kdFilter); }
+
+function kdKeepVisibleAfterEdit(task) {
+  if (!task || !task.id) return;
+  const drive = _kdKeepVisible;
+  _kdKeepVisible = null;                       // ať se zeptáme na skutečný stav
+  const filtrByHoSkryl = !kdTaskVisible(task);
+  _kdKeepVisible = { id: task.id, filtr: _kdFilterSig() };
+  if (!filtrByHoSkryl) return;
+  const p = (appState.profese || []).find(x => x.name === _kdFilter.sub);
+  const jmeno = p ? (p.firma || p.name) : null;
+  showToast(jmeno
+    ? `Úkol už nevyhovuje filtru „${jmeno}" – necháváme ho vidět, dokud filtr nezměníš.`
+    : 'Úkol už nevyhovuje nastavenému filtru – necháváme ho vidět, dokud filtr nezměníš.', 'warn');
+}
+
 function kdTaskVisible(task) {
+  if (_kdKeepVisible) {
+    // Jakmile uživatel sáhne na filtr, výjimka končí natrvalo – ať se nevrátí
+    // tím, že filtr nastaví zpátky na původní hodnotu.
+    if (_kdFilterSig() !== _kdKeepVisible.filtr) _kdKeepVisible = null;
+    else if (task.id === _kdKeepVisible.id) return true;
+  }
   if (!_kdFilter.showDone && task.done) return false;
   // Unassigned tasks (no sub) are always shown regardless of sub filter
   if (_kdFilter.sub && task.sub && task.sub !== _kdFilter.sub) return false;
@@ -14638,7 +14664,12 @@ function kdOpenSubPop(e, rec, task) {
   const items = [{ value: null, label: 'Žádný', dot: '#ccc', em: true }];
   [...(appState.profese || [])].sort((a,b) => (a.firma||a.name).localeCompare(b.firma||b.name,'cs'))
     .forEach(p => items.push({ value: p.name, label: p.firma||p.name, dot: p.color||'#888' }));
-  openSearchPop(e.target, items, val => { task.sub = val; task.writtenAt = Date.now(); kdSave(); kdRenderContent(); }, 'Hledat dodavatele...');
+  openSearchPop(e.target, items, val => {
+    task.sub = val; task.writtenAt = Date.now();
+    kdSave();                       // uložit dřív než cokoli kolem zobrazení
+    kdKeepVisibleAfterEdit(task);
+    kdRenderContent();
+  }, 'Hledat dodavatele...');
 }
 
 // ── Location popover (only unselected locations shown) ──────────
@@ -14662,8 +14693,10 @@ function kdOpenLocPop(e, task) {
       e2.stopPropagation();
       if (!task.locations.includes(loc)) task.locations.push(loc);
       task.writtenAt = Date.now();
+      kdSave();                     // uložit dřív než cokoli kolem zobrazení
       kdCloseAllPops();
-      kdSave(); kdRenderContent();
+      kdKeepVisibleAfterEdit(task);
+      kdRenderContent();
     };
     pop.appendChild(d);
   });
