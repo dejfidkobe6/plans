@@ -13893,19 +13893,29 @@ function _normStr(s) {
   return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
-// Úkol, který uživatel právě upravil. Filtr ho nesmí schovat pod rukama –
-// jinak to vypadá, že se změna neuložila. Výjimka platí jen do chvíle, než
-// uživatel sáhne na filtr; proto se k ní pamatuje i jeho podoba.
-let _kdKeepVisible = null;   // { id, filtr }
+// Úkoly, které uživatel právě upravil. Filtr je nesmí schovat pod rukama –
+// jinak to vypadá, že se změna neuložila. Drží se jich víc najednou: kdo
+// vyplňuje dodavatele u jednoho úkolu za druhým, nesmí přijít o ty předchozí.
+// Výjimky patří k jedné podobě filtru a končí, jakmile na něj uživatel sáhne.
+let _kdKeepVisible = null;   // { ids: Set, filtr: string, hlaseno: bool }
 function _kdFilterSig() { return JSON.stringify(_kdFilter); }
 
 function kdKeepVisibleAfterEdit(task) {
   if (!task || !task.id) return;
-  const drive = _kdKeepVisible;
-  _kdKeepVisible = null;                       // ať se zeptáme na skutečný stav
+  const sig = _kdFilterSig();
+  if (!_kdKeepVisible || _kdKeepVisible.filtr !== sig) {
+    _kdKeepVisible = { ids: new Set(), filtr: sig, hlaseno: false };
+  }
+  if (_kdKeepVisible.ids.has(task.id)) return;   // už ho držíme
+
+  const zaloha = _kdKeepVisible;
+  _kdKeepVisible = null;                         // ať se zeptáme na skutečný stav
   const filtrByHoSkryl = !kdTaskVisible(task);
-  _kdKeepVisible = { id: task.id, filtr: _kdFilterSig() };
-  if (!filtrByHoSkryl) return;
+  _kdKeepVisible = zaloha;
+  _kdKeepVisible.ids.add(task.id);
+
+  if (!filtrByHoSkryl || _kdKeepVisible.hlaseno) return;
+  _kdKeepVisible.hlaseno = true;                 // hlásit stačí jednou, ne u každého úkolu
   const p = (appState.profese || []).find(x => x.name === _kdFilter.sub);
   const jmeno = p ? (p.firma || p.name) : null;
   showToast(jmeno
@@ -13915,10 +13925,10 @@ function kdKeepVisibleAfterEdit(task) {
 
 function kdTaskVisible(task) {
   if (_kdKeepVisible) {
-    // Jakmile uživatel sáhne na filtr, výjimka končí natrvalo – ať se nevrátí
+    // Jakmile uživatel sáhne na filtr, výjimky končí natrvalo – ať se nevrátí
     // tím, že filtr nastaví zpátky na původní hodnotu.
     if (_kdFilterSig() !== _kdKeepVisible.filtr) _kdKeepVisible = null;
-    else if (task.id === _kdKeepVisible.id) return true;
+    else if (_kdKeepVisible.ids.has(task.id)) return true;
   }
   if (!_kdFilter.showDone && task.done) return false;
   // Unassigned tasks (no sub) are always shown regardless of sub filter
