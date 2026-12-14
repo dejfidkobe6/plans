@@ -39,10 +39,50 @@ getDB()->exec('CREATE TABLE IF NOT EXISTS plan_kd_data (
     PRIMARY KEY (project_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
 
+// Zálohy kontrolních dnů. Na serveru, ne v prohlížeči – jinak je má jen to
+// zařízení, kde vznikly, a s vyčištěným prohlížečem zmizí.
+getDB()->exec('CREATE TABLE IF NOT EXISTS plan_kd_backups (
+    id         INT AUTO_INCREMENT PRIMARY KEY,
+    project_id INT          NOT NULL,
+    ts         BIGINT       NOT NULL,
+    label      VARCHAR(100) DEFAULT NULL,
+    kd_json    MEDIUMTEXT   NOT NULL,
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_project_ts (project_id, ts)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+
 // ============================================================
 // GET – načti KD záznamy (nebo jen timestamp)
 // ============================================================
 if ($method === 'GET') {
+    // ?backups=1 – seznam záloh bez dat, ať je odpověď malá
+    if (!empty($_GET['backups'])) {
+        $stmt = getDB()->prepare(
+            'SELECT id, ts, label FROM plan_kd_backups WHERE project_id = ? ORDER BY ts DESC LIMIT 60'
+        );
+        $stmt->execute([$projectId]);
+        $out = [];
+        foreach ($stmt->fetchAll() as $r) {
+            $out[] = ['id' => (int)$r['id'], 'ts' => (int)$r['ts'], 'label' => $r['label']];
+        }
+        jsonOk(['backups' => $out]);
+    }
+
+    // ?backup=<id> – jedna záloha i s daty
+    if (!empty($_GET['backup'])) {
+        $stmt = getDB()->prepare(
+            'SELECT id, ts, label, kd_json FROM plan_kd_backups WHERE id = ? AND project_id = ? LIMIT 1'
+        );
+        $stmt->execute([(int)$_GET['backup'], $projectId]);
+        $row = $stmt->fetch();
+        if (!$row) jsonError('Záloha nenalezena', 404);
+        $data = json_decode(_decompress((string)$row['kd_json']), true);
+        jsonOk([
+            'backup'  => ['id' => (int)$row['id'], 'ts' => (int)$row['ts'], 'label' => $row['label']],
+            'records' => (is_array($data) && isset($data['records'])) ? $data['records'] : [],
+        ]);
+    }
+
     // ts_only=1: lehký dotaz jen na timestamp (pro polling)
     if (!empty($_GET['ts_only'])) {
         $stmt = getDB()->prepare('SELECT updated_at FROM plan_kd_data WHERE project_id = ? LIMIT 1');

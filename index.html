@@ -13909,6 +13909,7 @@ function toggleKDPage() {
     kdCheckMissedBackup();
     kdRenderPage();
     kdRefreshFromServer();   // a hned se zeptat serveru, ať je jisté, že je to aktuální
+    kdLoadServerBackups();
   }
   updateMobileNavBar();
 }
@@ -14061,6 +14062,28 @@ function kdRenderSidebar() {
   kdUpdateBackupNextLabel();
 }
 
+// Zálohy uložené na serveru. Ty na rozdíl od místních přežijí výměnu zařízení
+// i vyčištěný prohlížeč a vznikají i v týdnu, kdy appku nikdo neotevře.
+let _kdServerBackups = [];
+
+async function kdLoadServerBackups() {
+  const pid = currentProject?.id; if (!pid) return;
+  try {
+    const { ok, data } = await apiFetch(`api/kd.php?project_id=${pid}&backups=1`);
+    _kdServerBackups = (ok && Array.isArray(data.backups)) ? data.backups : [];
+  } catch (e) { _kdServerBackups = []; }
+  kdRenderBackupList();
+}
+
+async function kdOpenServerBackup(meta) {
+  const pid = currentProject?.id; if (!pid) return;
+  try {
+    const { ok, data } = await apiFetch(`api/kd.php?project_id=${pid}&backup=${meta.id}`);
+    if (!ok || !Array.isArray(data.records)) { showToast('Zálohu se nepodařilo načíst', 'error'); return; }
+    kdLoadBackupPreview({ ts: meta.ts, label: meta.label || 'Záloha', data: JSON.stringify(data.records), serverId: meta.id });
+  } catch (e) { showToast('Zálohu se nepodařilo načíst', 'error'); }
+}
+
 function kdRenderBackupList() {
   const bList = document.getElementById('kd-backup-list'); if (!bList) return;
   bList.innerHTML = '';
@@ -14075,13 +14098,30 @@ function kdRenderBackupList() {
   liveItem.onclick = () => kdLoadLive();
   bList.appendChild(liveItem);
 
-  // Backups sorted newest first
-  [...backups].reverse().forEach(bk => {
+  const polozka = (popis, aktivni, onclick, tooltip) => {
     const item = document.createElement('div');
-    item.className = 'kd-backup-item' + (_kdViewingBackup?.ts === bk.ts ? ' active' : '');
-    item.innerHTML = `<span class="kd-backup-item-dot"></span><span>${kdFmtBackupDate(new Date(bk.ts))}</span>`;
-    item.onclick = () => kdLoadBackupPreview(bk);
+    item.className = 'kd-backup-item' + (aktivni ? ' active' : '');
+    item.innerHTML = '<span class="kd-backup-item-dot"></span><span></span>';
+    item.lastChild.textContent = popis;
+    if (tooltip) item.title = tooltip;
+    item.onclick = onclick;
     bList.appendChild(item);
+  };
+
+  // Serverové zálohy – ty platí pro všechna zařízení
+  _kdServerBackups.forEach(bk => {
+    polozka(kdFmtBackupDate(new Date(bk.ts)),
+            _kdViewingBackup?.serverId === bk.id,
+            () => kdOpenServerBackup(bk),
+            (bk.label || 'Záloha') + ' – uložená na serveru');
+  });
+
+  // Místní zálohy z tohohle prohlížeče. Označené, ať je jasné, že jinde nejsou.
+  [...backups].reverse().forEach(bk => {
+    polozka(kdFmtBackupDate(new Date(bk.ts)) + ' · jen zde',
+            !_kdViewingBackup?.serverId && _kdViewingBackup?.ts === bk.ts,
+            () => kdLoadBackupPreview(bk),
+            'Záloha uložená jen v tomhle prohlížeči');
   });
 }
 

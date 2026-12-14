@@ -1,0 +1,26 @@
+name: Týdenní záloha kontrolních dnů
+
+# Zálohu dělá server sám ze svých dat, takže vznikne i v týdnu, kdy appku
+# nikdo neotevře. Dřív se zálohovalo jen v prohlížeči toho, kdo appku zrovna
+# měl spuštěnou, a jen u něj.
+on:
+  schedule:
+    - cron: '17 2 * * 1'      # každé pondělí 02:17 UTC
+  workflow_dispatch:           # a kdykoli ručně z karty Actions
+
+jobs:
+  zaloha:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vytvořit zálohu kontrolních dnů
+        run: |
+          code=$(curl -sS --max-time 120 -o odpoved.json -w '%{http_code}' \
+            -H "x-besix-api-key: ${{ secrets.BESIX_API_KEY }}" \
+            "https://plans.besix.cz/api/kd_backup.php")
+          echo "HTTP $code"
+          cat odpoved.json
+          echo
+          if [ "$code" != "200" ]; then
+            echo "Záloha se nepovedla." >&2
+            exit 1
+          fi
