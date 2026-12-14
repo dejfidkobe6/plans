@@ -1669,8 +1669,17 @@ option { background: var(--card); color: var(--text); }
 .kd-rec-item.active { background: rgba(0,0,0,0.18); border-color: var(--olive); }
 .kd-rec-item-date {
   flex: 1; font-family: var(--font-mono); font-size: 11px; color: var(--text);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .kd-rec-item.active .kd-rec-item-date { color: var(--text-bright); font-weight: 700; }
+/* Pojmenovaný záznam: název hlavní, datum zůstává pod ním, ať je podle čeho poznat kdy */
+.kd-rec-item-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.kd-rec-item-name .nazev {
+  font-family: var(--font-main); font-size: 12px; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.kd-rec-item.active .kd-rec-item-name .nazev { color: var(--text-bright); font-weight: 700; }
+.kd-rec-item-name .datum { font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); }
 .kd-rec-item-del {
   width: 16px; height: 16px; border-radius: 3px; border: none;
   background: transparent; color: transparent; cursor: pointer;
@@ -1715,11 +1724,12 @@ option { background: var(--card); color: var(--text); }
   border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap;
 }
 .kd-meta-label { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
-#kd-date-input, #kd-note-input {
+#kd-title-input, #kd-date-input, #kd-note-input {
   padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px;
   background: var(--card); color: var(--text); font-size: 12px;
   font-family: var(--font-mono);
 }
+#kd-title-input { width: 170px; font-family: var(--font-main); }
 #kd-date-input { width: 130px; }
 #kd-note-input { flex: 1; min-width: 180px; }
 #kd-delete-record-btn {
@@ -4888,6 +4898,9 @@ body.viewer-mode #kd-backup-next { display: none !important; }
       <button onclick="kdRetrySave()">Zkusit znovu</button>
     </div>
     <div id="kd-meta-bar" style="display:none">
+      <span class="kd-meta-label">Název</span>
+      <input type="text" id="kd-title-input" autocomplete="off" maxlength="80"
+             placeholder="např. KD Etapa III">
       <span class="kd-meta-label">Datum</span>
       <input type="text" id="kd-date-input" autocomplete="off">
       <span class="kd-meta-label">Poznámka</span>
@@ -13989,9 +14002,20 @@ function kdRenderSidebar() {
   sorted.forEach(rec => {
     const item = document.createElement('div');
     item.className = 'kd-rec-item' + (rec.id === kdActiveId ? ' active' : '');
-    const dateSpan = document.createElement('span');
-    dateSpan.className = 'kd-rec-item-date';
-    dateSpan.textContent = kdFmtDate(rec.date);
+    // S názvem se ukazuje název a datum pod ním, bez názvu jen datum jako dřív.
+    const dateSpan = document.createElement('div');
+    if ((rec.title || '').trim()) {
+      dateSpan.className = 'kd-rec-item-name';
+      const nazev = document.createElement('span'); nazev.className = 'nazev';
+      nazev.textContent = rec.title.trim();
+      const datum = document.createElement('span'); datum.className = 'datum';
+      datum.textContent = kdFmtDate(rec.date);
+      dateSpan.appendChild(nazev); dateSpan.appendChild(datum);
+      dateSpan.title = rec.title.trim() + ' · ' + kdFmtDate(rec.date);
+    } else {
+      dateSpan.className = 'kd-rec-item-date';
+      dateSpan.textContent = kdFmtDate(rec.date);
+    }
     const delBtn = document.createElement('button');
     delBtn.className = 'kd-rec-item-del'; delBtn.title = 'Smazat záznam'; delBtn.textContent = '✕';
     delBtn.onclick = e => {
@@ -14102,6 +14126,8 @@ function kdRenderContent() {
   scroll.style.display = 'block';
   const _dateEl = document.getElementById('kd-date-input');
   const _noteEl = document.getElementById('kd-note-input');
+  const _titleEl = document.getElementById('kd-title-input');
+  if (_titleEl && document.activeElement !== _titleEl) _titleEl.value = rec.title || '';
   if (document.activeElement !== _dateEl) setDateInput(_dateEl, rec.date || '');
   if (document.activeElement !== _noteEl) _noteEl.value = rec.note || '';
 
@@ -14770,6 +14796,11 @@ function kdSetupPage() {
     kdRecords = kdRecords.filter(r => r.id !== kdActiveId);
     kdActiveId = kdRecords.length ? kdRecords[kdRecords.length - 1].id : null;
     kdSave(); kdRenderPage();
+  });
+  document.getElementById('kd-title-input').addEventListener('input', e => {
+    if (_kdViewingBackup) return;
+    const rec = kdRecords.find(r => r.id === kdActiveId);
+    if (rec) { rec.title = e.target.value; kdSave(); kdRenderSidebar(); }
   });
   document.getElementById('kd-date-input').addEventListener('change', e => {
     if (_kdViewingBackup) return;
