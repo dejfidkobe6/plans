@@ -13604,6 +13604,30 @@ function _kdDirectSave(delay = 1000) {
   }, delay);
 }
 
+// Vyžádá si čerstvý kontrolní den ze serveru a sloučí ho do paměti. Volá se při
+// otevření stránky a při návratu na záložku, aby zařízení, které chvíli neběželo
+// nebo bylo bez signálu, neukazovalo svůj starý stav jako platný.
+let _kdRefreshing = false;
+async function kdRefreshFromServer(tichy) {
+  if (!currentProject || _kdRefreshing) return;
+  _kdRefreshing = true;
+  try {
+    const res = await _kdServerLoad(currentProject.id);
+    if (!res) {
+      // Načtení selhalo – uživatel se dívá na kopii uloženou v tomhle prohlížeči
+      // a musí to vědět, jinak považuje starý zápis za aktuální.
+      if (!tichy) showToast('Kontrolní den se nepodařilo načíst ze serveru – vidíš kopii uloženou v tomhle prohlížeči.', 'error');
+      return;
+    }
+    _kdLastKdTs = res.updatedAt;
+    if (_kdMergeFromServer(res.records)) {
+      try { localStorage.setItem(LS_KD_KEY(String(currentProject.id)), JSON.stringify(kdRecords)); } catch(e) {}
+      const page = document.getElementById('kd-page');
+      if (page && page.classList.contains('visible') && !_kdViewingBackup) kdRenderPage();
+    }
+  } finally { _kdRefreshing = false; }
+}
+
 async function _kdServerLoad(projectId) {
   try {
     const { ok, data } = await apiFetch(`api/kd.php?project_id=${projectId}`);
@@ -13860,13 +13884,18 @@ function toggleKDPage() {
     kdCloseAllPops();
   } else {
     closeAnotacePage(); toggleHomePage(false); toggleUsersPage(false); closePDFExport();
-    kdLoad(); kdLoadBackupSchedule(); kdLoadCardWidth(); kdLoadZoom();
+    // Z localStorage číst jen když v paměti nic není. Paměť průběžně doplňuje
+    // dotazování serveru, takže je čerstvější – přepsat ji lokální kopií by
+    // znamenalo vrátit se k tomu, co měl tenhle prohlížeč naposledy u sebe.
+    if (!Array.isArray(kdRecords) || !kdRecords.length) kdLoad();
+    kdLoadBackupSchedule(); kdLoadCardWidth(); kdLoadZoom();
     if (!kdActiveId && kdRecords.length) kdActiveId = kdRecords[kdRecords.length - 1].id;
     page.classList.add('visible'); btn.classList.add('active');
     _kdFilter = { sub: null, location: null, dateFrom: null, dateTo: null, urgent: false, showDone: false, sortBySub: false, search: '' };
     _kdViewingBackup = null;
     kdCheckMissedBackup();
     kdRenderPage();
+    kdRefreshFromServer();   // a hned se zeptat serveru, ať je jisté, že je to aktuální
   }
   updateMobileNavBar();
 }
@@ -15809,7 +15838,11 @@ function _beaconFlushAll() {
   _beaconSaveKD();
   _beaconSave();
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _beaconFlushAll(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { _beaconFlushAll(); return; }
+  // Návrat na záložku: zařízení mohlo být dlouho uspané, ať nezůstane na starém stavu.
+  kdRefreshFromServer(true);
+});
 window.addEventListener('pagehide', _beaconFlushAll);
 
 // ============================================================
